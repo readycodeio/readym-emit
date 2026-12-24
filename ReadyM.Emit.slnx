@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/ReadyM.Emit/ReadyM.Emit.csproj" />
+  <Project Path="tests/ReadyM.Emit.Tests/ReadyM.Emit.Tests.csproj" />
+</Solution>
