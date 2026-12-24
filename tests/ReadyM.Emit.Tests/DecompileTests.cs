@@ -1,3 +1,4 @@
+using ReadyM.Emit.Tests.Shared;
 using System.Reflection;
 using ReadyM.Emit.Decompile;
 using Xunit;

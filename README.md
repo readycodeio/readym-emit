@@ -7,7 +7,16 @@ members in a single method model. It has no dependency on a scripting engine.
 ## Build and test
 
 Use the .NET 10 SDK and run `dotnet test ReadyM.Emit.slnx -c Release`.
-The xUnit tests run on Windows and Linux.
+The xUnit tests run on Windows and Linux. You can test the core independently.
+
+| Project | Tests | Dependencies |
+| --- | --- | --- |
+| [ReadyM.Emit](src/ReadyM.Emit) | [Core tests](tests/ReadyM.Emit.Tests) | .NET 10 only |
+| [ReadyM.Emit.Cecil](src/ReadyM.Emit.Cecil) | [Adapter tests](tests/ReadyM.Emit.Cecil.Tests) | ReadyM.Emit and Mono.Cecil |
+
+Reference only `ReadyM.Emit` for reflection, expression trees and dynamic
+methods. Run `dotnet test tests/ReadyM.Emit.Tests -c Release` to test the core
+without restoring the optional adapter.
 
 ## Copy a compiled expression
 
@@ -46,7 +55,7 @@ live CLR members and does not serialize the delegate's state.
   `MethodBuilder` and records sequence points for persisted assemblies.
 - `ReadyM.Emit.Compile.MonoCecilWriter.WriteMethod` fills an empty Cecil
   method attached to a module. Supply the name, attributes and return type.
-  See [the executable examples](tests/ReadyM.Emit.Tests/MonoCecilWriterTests.cs).
+  See [the executable examples](tests/ReadyM.Emit.Cecil.Tests/MonoCecilWriterTests.cs).
 
 ## Boundaries
 

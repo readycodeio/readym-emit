@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Runtime.InteropServices;
-using Mono.Cecil;
 using Debug = System.Diagnostics.Debug;
 
 namespace ReadyM.Emit.Decompile
@@ -17,7 +18,7 @@ namespace ReadyM.Emit.Decompile
         public static LocalSignatureStruct ReadLocalSignature(ref ByteReader reader, IMetadataResolver resolver)
         {
             var localSig = reader.ReadByte();
-            if (localSig != 0x07)
+            if (localSig != (byte)SignatureKind.LocalVariables)
                 throw new BadImageFormatException("Invalid local signature.");
 
             var count = ReadCompressedUInt32(ref reader);
@@ -31,7 +32,7 @@ namespace ReadyM.Emit.Decompile
 
             for (var i = 0; i < count; i++)
             {
-                if (reader.bytes[reader.offset] == 0x45) // ELEMENT_TYPE_PINNED
+                if (reader.bytes[reader.offset] == (byte)SignatureTypeCode.Pinned)
                 {
                     reader.ReadByte();
                     result.pinned[i] = true;
@@ -93,61 +94,41 @@ namespace ReadyM.Emit.Decompile
         {
             var tokenData = ReadCompressedUInt32(ref reader);
 
-            var rid = tokenData >> 2;
-            uint token;
-            switch (tokenData & 3)
+            var row = (int)(tokenData >> 2);
+            if (row is 0 or > 0x00ffffff)
+                throw new BadImageFormatException("Invalid type token row.");
+            var table = (tokenData & 3) switch
             {
-                case 0:
-                    token = (uint)TokenType.TypeDef | rid;
-                    break;
-
-                case 1:
-                    token = (uint)TokenType.TypeRef | rid;
-                    break;
-
-                case 2:
-                    token = (uint)TokenType.TypeSpec | rid;
-                    break;
-
-                default:
-                    token = 0;
-                    break;
-            }
-
-            return new TypeStruct()
-            {
-                type = resolver.ResolveType((int) token),
+                0 => TableIndex.TypeDef,
+                1 => TableIndex.TypeRef,
+                2 => TableIndex.TypeSpec,
+                _ => throw new BadImageFormatException("Invalid type token tag.")
             };
+
+            var token = MetadataTokens.GetToken(MetadataTokens.EntityHandle(table, row));
+            return new TypeStruct(resolver.ResolveType(token));
         }
 
         public static TypeStruct ReadTypeSignature(ref ByteReader reader, IMetadataResolver resolver)
         {
-            var eType = (MetadataType) reader.ReadByte();
+            var marker = reader.ReadByte();
+            // The raw signature distinguishes class and value type before normalization to TypeHandle.
+            if (marker is (byte)SignatureTypeKind.Class or (byte)SignatureTypeKind.ValueType)
+                return GetTypeDefOrRef(ref reader, resolver);
+
+            var eType = (SignatureTypeCode)marker;
             switch (eType)
             {
-                case MetadataType.ValueType:
-                case MetadataType.Class:
-                {
-                    return GetTypeDefOrRef(ref reader, resolver);
-                }
-                case MetadataType.Pointer:
+                case SignatureTypeCode.Pointer:
                 {
                     var result = ReadTypeSignature(ref reader, resolver);
                     result.AddPtrMod();
                     return result;
                 }
-                case MetadataType.FunctionPointer:
+                case SignatureTypeCode.FunctionPointer:
                 {
                     var callsite = ReadMethodSignature(ref reader, resolver);
-                    /* NOTE: Inline function pointer signatures cannot be made pointer / byref / array / ...
-                     types themselves.
-                     * That's because InlineSignature does not extend Type, unlike Cecil, where function pointers
-                     are literal types.
-                     * Unfortunately System.Reflection does not allow for creating function pointer types on demand.
-                     * Maybe System.Reflection.Emit / Mono.Cecil can be used to emit those types instead?
-                     * In the worst case, void* might be used instead of (fnptrtype)*
-                     * -ade
-                     */
+                    // Reflection cannot construct function pointer types from a signature. Keep the call site as a modifier.
                     return new TypeStruct()
                     {
                         type = typeof(IntPtr),
@@ -157,15 +138,15 @@ namespace ReadyM.Emit.Decompile
                         }
                     };
                 }
-                case MetadataType.ByReference:
+                case SignatureTypeCode.ByReference:
                 {
                     var result = ReadTypeSignature(ref reader, resolver);
                     result.AddByRefMod();
                     return result;
                 }
-                case (MetadataType)0x21 when resolver is IRuntimeSignatureResolver runtime:
+                case (SignatureTypeCode)0x21 when resolver is IRuntimeSignatureResolver runtime:
                     return new TypeStruct(runtime.ResolveInternalType(ref reader));
-                case MetadataType.GenericInstance:
+                case SignatureTypeCode.GenericTypeInstance:
                 {
                     var definition = ReadTypeSignature(ref reader, resolver).ToType(out _);
                     var arity = ReadCompressedUInt32(ref reader);
@@ -176,13 +157,13 @@ namespace ReadyM.Emit.Decompile
                         arguments[i] = ReadTypeSignature(ref reader, resolver).ToType(out _);
                     return new TypeStruct(definition.MakeGenericType(arguments));
                 }
-                case (MetadataType) 0x1d: // SzArray
+                case SignatureTypeCode.SZArray:
                 {
                     var result = ReadTypeSignature(ref reader, resolver);
                     result.AddArrayMod();
                     return result;
                 }
-                case MetadataType.Array:
+                case SignatureTypeCode.Array:
                 {
                     var result = ReadTypeSignature(ref reader, resolver);
 
@@ -205,7 +186,7 @@ namespace ReadyM.Emit.Decompile
                     result.AddArrayMod((int) rank);
                     return result;
                 }
-                case MetadataType.OptionalModifier:
+                case SignatureTypeCode.OptionalModifier:
                 {
                     var modType = GetTypeDefOrRef(ref reader, resolver);
                     Debug.Assert(!modType.HasMods());
@@ -213,7 +194,7 @@ namespace ReadyM.Emit.Decompile
                     result.AddOptMod(modType.type);
                     return result;
                 }
-                case MetadataType.RequiredModifier:
+                case SignatureTypeCode.RequiredModifier:
                 {
                     var modType = GetTypeDefOrRef(ref reader, resolver);
                     Debug.Assert(!modType.HasMods());
@@ -221,49 +202,44 @@ namespace ReadyM.Emit.Decompile
                     result.AddReqMod(modType.type);
                     return result;
                 }
-                // System.Reflection lacks SentinelType.
-                /*
-                case MetadataType.Sentinel:
-                    throw new NotSupportedException();
-                */
-                case MetadataType.Var:
-                case MetadataType.MVar:
+                case SignatureTypeCode.GenericTypeParameter:
+                case SignatureTypeCode.GenericMethodParameter:
                     throw new NotSupportedException($"Unsupported generic callsite element: {eType}");
-                case MetadataType.Object:
+                case SignatureTypeCode.Object:
                     return new TypeStruct(typeof(object));
-                case MetadataType.Void:
+                case SignatureTypeCode.Void:
                     return new TypeStruct(typeof(void));
-                case MetadataType.TypedByReference:
+                case SignatureTypeCode.TypedReference:
                     return new TypeStruct(typeof(TypedReference));
-                case MetadataType.IntPtr:
+                case SignatureTypeCode.IntPtr:
                     return new TypeStruct(typeof(IntPtr));
-                case MetadataType.UIntPtr:
+                case SignatureTypeCode.UIntPtr:
                     return new TypeStruct(typeof(UIntPtr));
-                case MetadataType.Boolean:
+                case SignatureTypeCode.Boolean:
                     return new TypeStruct(typeof(bool));
-                case MetadataType.Char:
+                case SignatureTypeCode.Char:
                     return new TypeStruct(typeof(char));
-                case MetadataType.SByte:
+                case SignatureTypeCode.SByte:
                     return new TypeStruct(typeof(sbyte));
-                case MetadataType.Byte:
+                case SignatureTypeCode.Byte:
                     return new TypeStruct(typeof(byte));
-                case MetadataType.Int16:
+                case SignatureTypeCode.Int16:
                     return new TypeStruct(typeof(short));
-                case MetadataType.UInt16:
+                case SignatureTypeCode.UInt16:
                     return new TypeStruct(typeof(ushort));
-                case MetadataType.Int32:
+                case SignatureTypeCode.Int32:
                     return new TypeStruct(typeof(int));
-                case MetadataType.UInt32:
+                case SignatureTypeCode.UInt32:
                     return new TypeStruct(typeof(uint));
-                case MetadataType.Int64:
+                case SignatureTypeCode.Int64:
                     return new TypeStruct(typeof(long));
-                case MetadataType.UInt64:
+                case SignatureTypeCode.UInt64:
                     return new TypeStruct(typeof(ulong));
-                case MetadataType.Single:
+                case SignatureTypeCode.Single:
                     return new TypeStruct(typeof(float));
-                case MetadataType.Double:
+                case SignatureTypeCode.Double:
                     return new TypeStruct(typeof(double));
-                case MetadataType.String:
+                case SignatureTypeCode.String:
                     return new TypeStruct(typeof(string));
                 default:
                     throw new NotSupportedException($"Unsupported callsite element: {eType}");

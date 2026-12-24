@@ -1,14 +1,14 @@
+using ReadyM.Emit.Tests.Shared;
 using System;
 using System.IO;
 using System.Reflection;
 using Mono.Cecil;
 using ReadyM.Emit.Compile;
-using ReadyM.Emit.Decompile;
 using Xunit;
 using MethodAttributes = Mono.Cecil.MethodAttributes;
 using TypeAttributes = Mono.Cecil.TypeAttributes;
 
-namespace ReadyM.Emit.Tests
+namespace ReadyM.Emit.Cecil.Tests
 {
     [Trait("Category", "Emit")]
     [Trait("Category", "MonoCecilWriter")]
@@ -17,8 +17,7 @@ namespace ReadyM.Emit.Tests
         [Fact]
         public void TestSimple3WithRecur()
         {
-            var method = new ILMethod(null, null);
-            ILDecompiler.ReadMethod(method, typeof(StaticExample).GetMethod(nameof(StaticExample.Simple3)));
+            var method = ILMethod.Read(typeof(StaticExample).GetMethod(nameof(StaticExample.Simple3)));
 
             var copy = Compile<Func<int, int, int>>(method);
             Assert.Equal(StaticExample.Simple3(2, 13), copy(2, 13));
@@ -27,8 +26,7 @@ namespace ReadyM.Emit.Tests
         [Fact]
         public void WritesLocalVariablesAndArgumentStores()
         {
-            var method = new ILMethod(null, null);
-            ILDecompiler.ReadMethod(method, typeof(StaticExample).GetMethod(nameof(StaticExample.Simple2)));
+            var method = ILMethod.Read(typeof(StaticExample).GetMethod(nameof(StaticExample.Simple2)));
 
             var copy = Compile<Func<int, int, int>>(method);
             Assert.Equal(StaticExample.Simple2(2, 13), copy(2, 13));
@@ -130,8 +128,7 @@ namespace ReadyM.Emit.Tests
         [Fact]
         public void PreservesCatchRegion()
         {
-            var method = new ILMethod(null, null);
-            ILDecompiler.ReadMethod(method, typeof(MonoCecilWriterTests).GetMethod(
+            var method = ILMethod.Read(typeof(MonoCecilWriterTests).GetMethod(
                 nameof(Divide), BindingFlags.Static | BindingFlags.NonPublic));
 
             var copy = Compile<Func<int, int>>(method);

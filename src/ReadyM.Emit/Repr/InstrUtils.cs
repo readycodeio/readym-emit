@@ -2,10 +2,10 @@ using System.Reflection.Emit;
 
 namespace ReadyM.Emit
 {
-    internal static class InstrUtils
+    public static class InstrUtils
     {
         // Edits and implicit exception instructions can move a target out of short-branch range.
-        internal static OpCode LongBranch(OpCode opcode) => opcode.Name switch
+        public static OpCode LongBranch(OpCode opcode) => opcode.Name switch
         {
             "br.s" => OpCodes.Br,
             "brfalse.s" => OpCodes.Brfalse,

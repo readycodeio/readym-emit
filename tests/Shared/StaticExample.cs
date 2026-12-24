@@ -1,4 +1,4 @@
-namespace ReadyM.Emit.Tests
+namespace ReadyM.Emit.Tests.Shared
 {
     public static class StaticExample
     {
